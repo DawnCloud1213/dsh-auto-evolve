@@ -93,6 +93,48 @@ DSH 的 cordis 原生宿主插件（M3-a）。替代 M1 那套「解压多帧 zs
 | `nodePath` | `DSH_NODE_PATH` → Windows 标准 Node → `node`（PATH） | 拉起 bg-review 用的 node |
 | `bgReviewScript` | `<evolutionDir>/bg-review.mjs` | 后台审查脚本路径 |
 | `draftsInjectLimit` | `5` | session-start 最多列出几条草稿 |
+| `patchNoticeEnabled` | `true` | 后台改写回执总开关 |
+| `patchNoticeSeenLimit` | `200` | 回执去重高水位最多记多少条（防状态文件无限增长） |
+| `patchNoticeOrphanMinutes` | `30` | 回执会话定向的新鲜期（分钟）：期内只投本会话，过期变孤儿谁先醒来谁领走 |
+| `patchNoticeBacklog` | `false` | 是否补报账本里的历史积压。默认 false = 首次静默初始化只记去重不注入（防刷屏） |
+
+## 后台改写回执（🔧 鲸鱼打磨）
+
+bg-review 是**独立进程**，它改完技能库后会话侧本来毫无感知。所以插件会在
+`system-prompt/assemble` 时把「刚改过哪个技能」作为一段运行时上下文注入，
+由主模型在回复末尾按 AGENTS.md 的硬信号格式报一次 `🔧 鲸鱼打磨 +1`。
+
+**信号源是 `<evolutionDir>/ledger.jsonl` 的只追加增量，不是 `review/last-result.json`。**
+
+这条很关键，别改回去：`last-result.json` 每次审查都被 `finalize()` 整体覆盖，
+两次审查之间夹一次 `skipped`/`error`/`promote` 就会把上一条 patch 永久盖掉。
+2026-11-27 实测：账本 94 次 patch，旧实现只投递出 5 条回执（覆盖率约 5%），
+换成账本源后能覆盖全部（新旧对照实验：旧 1/2、新 2/2）。
+
+### 只报 patch，不报 promote/create
+
+- `action === 'patch'` → 报（后台改写已有技能 = 打磨）。
+- `promote`（转正）、`create`（新建）→ **不报**。这两类由主模型自己按 AGENTS.md
+  打 `🐋 鲸鱼进化 +1`，后台再报一次会重复计数。
+
+### 会话定向 + 孤儿兜底
+
+账本条目带 `session` 字段，注入时按「**优先本会话，过期兜底任何会话**」处理：
+
+- 本会话、且在 `patchNoticeOrphanMinutes`（默认 30 分钟）内的回执 → 只投给本会话，
+  别的会话不会抢走；
+- 超过新鲜期、或 `session` 为空的条目 → 视为孤儿回执，谁先组装 prompt 谁领走，
+  避免「触发审查的会话早关了」导致回执永久丢失。
+
+### 静默初始化（防刷屏）
+
+从 `last-result.json` 切到账本源时，账本里可能积压几十上百条历史 patch
+（本机实测 89 条未报）。一次性全报会连续刷十几轮 🔧，比不报还烦人。
+所以首次运行（`patchNoticeBacklog: false` 且去重表为空）只把这些历史
+**记入去重表但不注入**，之后只报新发生的改写。想看历史才显式开 `patchNoticeBacklog: true`。
+
+一次 assemble 最多合并注入 `5` 条，多条时只给**一个** 🔧 信号（并列成一句），
+这样不会和主人的「一次进化一行」计数口径打架。
 
 ## 进化看板（会话页「进化」Tab）
 
@@ -310,7 +352,9 @@ node test/dashboard-smoke.mjs
 1. `~/.dsh/evolution/review/plugin-heartbeat.json` 出现，`turnsSeen` 随对话增长；
 2. 累计满 10 次工具调用（`plugin-heartbeat.json` 里的 `itersSinceReview` 到 10）→ `~/.dsh/evolution/review/queue/<session>-<turn>.json` 出现；
 3. 新开会话且 `drafts/` 里有 `status: draft` 的草稿 → 上下文出现「【后台沉淀草稿待审】」；
-4. `~/.dsh/evolution/review/last-result.json` 由 `bg-review.mjs` 产出（审查链路见 `evolution/CONTRACT.md` §3）。
+4. `~/.dsh/evolution/review/last-result.json` 由 `bg-review.mjs` 产出（审查链路见 `evolution/CONTRACT.md` §3）；
+4b. bg-review 成功 patch 一个技能后，**下一次** `system-prompt/assemble` 注入「【后台技能打磨回执】」，
+    心跳的 `patchNoticePushes` 随之增长（首次启动会静默初始化，不补报历史，见「后台改写回执」节）。
 
 看板半边：
 
