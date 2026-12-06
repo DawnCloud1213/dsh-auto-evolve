@@ -28,7 +28,7 @@ DSH 的 cordis 原生宿主插件（M3-a）。替代 M1 那套「解压多帧 zs
 1. **`agent/turn-stopping`**
    - 每次轮次结束 `turnsSeen += 1`，写心跳。
    - 每轮先数一遍本轮新增的 `tool-call` 块（`itersSinceReview += 本轮累计 - 上轮累计`；会话被裁剪时增量记 0，不回退）。
-   - 节流命中条件（全部满足）：`itersSinceReview >= nudgeInterval`、距上次触发 ≥ `cooldownMinutes`、当日触发数 < `dailyCap`。
+   - 节流命中条件（全部满足）：`itersSinceReview >= nudgeInterval`、距上次触发 ≥ `cooldownMinutes`、当日触发数 < `dailyCap`（`dailyCap=0` 时该条不生效，即不限次数）。
    - 顺带做技能使用遥测：只扫本轮新增消息里的技能调用，动态加载 `<evolutionDir>/lib/skill-usage.mjs` 累加 `use_count`；遥测失败绝不影响主流程。
    - 命中后：`agent.session.deriveMessages()` → 防御性归一化 → 写
      `<evolutionDir>/review/queue/<sanitize(sessionId)>-<turn>.json`（先写 `.tmp` 再 `rename`，原子替换）→
@@ -86,8 +86,8 @@ DSH 的 cordis 原生宿主插件（M3-a）。替代 M1 那套「解压多帧 zs
 | `enabled` | `true` | 总开关；`false` 时只写心跳，不写队列、不拉子进程 |
 | `nudgeInterval` | `10` | 累计 N 次工具调用才可能触发一次审查（对齐 Hermes 的 `_skill_nudge_interval`） |
 | `everyTurns` | `3` | **已废弃**，仅保留字段以兼容老配置（v0.2.x 按轮数触发） |
-| `cooldownMinutes` | `30` | 两次触发之间的最小间隔（分钟），`0` = 不冷却 |
-| `dailyCap` | `12` | 每自然日最多触发次数（本地日切） |
+| `cooldownMinutes` | `10` | 两次触发之间的最小间隔（分钟），`0` = 不冷却 |
+| `dailyCap` | `0` | 每自然日最多触发次数（本地日切）；**`0` = 不限** |
 | `maxMessages` | `120` | 队列里最多保留多少条消息 |
 | `evolutionDir` | `~/.dsh/evolution` | 自进化根目录（queue/drafts/心跳都在它下面） |
 | `nodePath` | `DSH_NODE_PATH` → Windows 标准 Node → `node`（PATH） | 拉起 bg-review 用的 node |
