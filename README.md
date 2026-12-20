@@ -29,7 +29,8 @@ DSH 的 cordis 原生宿主插件（M3-a）。替代 M1 那套「解压多帧 zs
    - 每次轮次结束 `turnsSeen += 1`，写心跳。
    - 每轮先数一遍本轮新增的 `tool-call` 块（`itersSinceReview += 本轮累计 - 上轮累计`；会话被裁剪时增量记 0，不回退）。
    - 节流命中条件（全部满足）：`itersSinceReview >= nudgeInterval`、距上次触发 ≥ `cooldownMinutes`、当日触发数 < `dailyCap`（`dailyCap=0` 时该条不生效，即不限次数）。
-   - 顺带做技能使用遥测：只扫本轮新增消息里的技能调用，动态加载 `<evolutionDir>/lib/skill-usage.mjs` 累加 `use_count`；遥测失败绝不影响主流程。
+   - 顺带做技能使用遥测：合并两种来源后动态加载 `<evolutionDir>/lib/skill-usage.mjs` 累加 `use_count`——① 本轮新增消息里的顶层 `skill` tool-call；② `session/event` 收到的 PTC 子调用（`tool/ptc-dispatch-start`，即 `run_code` 里的 `tools.skill(...)`，宿主 `deriveMessages()` 故意忽略它）。
+   - PTC 子调用只认 `tool/ptc-dispatch-start`（不看 settle 的 `tool/ptc-dispatch`），按会话暂存、轮末并入；同一轮里同名技能（不论来源）只 +1，与旧 Set 去重口径一致；子代理会话不计。
    - 命中后：`agent.session.deriveMessages()` → 防御性归一化 → 写
      `<evolutionDir>/review/queue/<sanitize(sessionId)>-<turn>.json`（先写 `.tmp` 再 `rename`，原子替换）→
      `spawn(nodePath, [bgReviewScript, '--queue-file', file, '--trigger', 'plugin'], { detached: true, stdio: 'ignore', windowsHide: true })` + `unref()`。

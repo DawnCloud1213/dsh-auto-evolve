@@ -31,7 +31,7 @@ try {
   const handlers = []
   const ctx = { logger: { warn: () => {} }, on: (event) => { handlers.push(event); return () => {} }, effect: (fn) => { fn() } }
   mod.apply(ctx, { evolutionDir: path.join(root, 'evolution') })
-  assert.deepEqual(handlers.sort(), ['agent/pre-step', 'agent/session-start', 'agent/turn-stopping', 'system-prompt/assemble'])
+  assert.deepEqual(handlers.sort(), ['agent/pre-step', 'agent/session-start', 'agent/turn-stopping', 'session/event', 'system-prompt/assemble'])
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

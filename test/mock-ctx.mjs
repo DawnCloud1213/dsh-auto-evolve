@@ -65,7 +65,9 @@ function makeMockCtx() {
       for (const handler of handlers.get(event) ?? []) {
         result = event === 'system-prompt/assemble'
           ? await handler(payload, hostCtx, nextFn)
-          : await handler(payload, nextFn)
+          : event === 'session/event'
+            ? await handler(payload, hostCtx)
+            : await handler(payload, nextFn)
       }
       return result
     },
@@ -695,4 +697,66 @@ test('p) 跨会话计数隔离:A 会话顶高水位后,B 会话仍能累计(跨�
   // 新实现:B 从自己的 0 起步,第 1 轮 delta=2、后两轮各 1,合计 +4。
   assert.equal(afterB.itersTotal, 10, 'B 会话 3 轮应再加 4 次(2+1+1);旧实现这里会停在 6')
   assert.equal(afterB.itersSinceReview, 10)
+})
+
+// 回归:DSH 的 PTC 子调用(run_code 程序里 tools.skill(...))只落在 log-only 的
+// tool/ptc-dispatch-start 事件里,deriveMessages() 故意忽略它。遥测此前只扫消息,
+// 看板 use_count 因此纹丝不动。这里用 session/event + turn-stopping 复现真链路。
+test('q) PTC 子调用 skill 计数:session/event 收集,turn-stopping 合入 use_count', async () => {
+  const env = setupQueueEnv({ nudgeInterval: 1000 }) // 只看遥测,别触发审查队列
+  const agent = makeMockAgent({ sessionId: 'sess-ptc-usage' })
+  const usageFile = path.join(env.evolutionDir, 'skill-usage.json')
+  const skills = () => JSON.parse(readFileSync(usageFile, 'utf8')).skills
+  const startSkill = async (name) => env.ctx.emit('session/event', agent.session, {
+    type: 'tool/ptc-dispatch-start',
+    data: { name: 'skill', arguments: { name } },
+  })
+
+  await startSkill('alpha-skill')
+  await startSkill('alpha-skill') // 同轮同技能两次 → 与旧 extractSkillCalls 的 Set 同口径,只记 1
+  await fireTurn(env.ctx, agent, 1)
+  assert.equal(skills()['alpha-skill'].use_count, 1, '同轮重复调用只记一次')
+  assert.ok(!Number.isNaN(Date.parse(skills()['alpha-skill'].last_used_at)), 'last_used_at 同步刷新')
+
+  await startSkill('alpha-skill')
+  await startSkill('beta-skill')
+  await fireTurn(env.ctx, agent, 2)
+  assert.equal(skills()['alpha-skill'].use_count, 2, '新的一轮再记一次')
+  assert.equal(skills()['beta-skill'].use_count, 1)
+
+  // 未触发技能的 PTC 子调用与 settle 事件(tool/ptc-dispatch)都不得记账/双计
+  await env.ctx.emit('session/event', agent.session, { type: 'tool/ptc-dispatch-start', data: { name: 'read', arguments: { path: 'x' } } })
+  await env.ctx.emit('session/event', agent.session, { type: 'tool/ptc-dispatch', data: { name: 'skill', arguments: { name: 'alpha-skill' } } })
+  await fireTurn(env.ctx, agent, 3)
+  assert.equal(skills()['alpha-skill'].use_count, 2, 'settle 事件不许双计')
+  assert.equal(Object.keys(skills()).length, 2, '非 skill 工具调用不产生技能条目')
+
+  // 子代理会话完全静默(与 turn-stopping 同口径)
+  const sub = makeMockAgent({ sessionId: 'sess-ptc-sub', origin: 'subagent' })
+  await env.ctx.emit('session/event', sub.session, { type: 'tool/ptc-dispatch-start', data: { name: 'skill', arguments: { name: 'sub-skill' } } })
+  await fireTurn(env.ctx, sub, 1)
+  assert.equal(skills()['sub-skill'], undefined, '子代理的 skill 子调用不记账')
+
+  // 旧路径(普通 assistant/message 的顶层 skill tool-call)仍照常记
+  const legacy = makeMockAgent({
+    sessionId: 'sess-legacy-skill',
+    messages: [
+      { id: 'lg-u', role: 'user', content: [{ type: 'text', text: '用个技能' }] },
+      { id: 'lg-a', role: 'assistant', content: [{ type: 'tool-call', id: 'lg-c1', name: 'skill', arguments: '{"name":"legacy-skill"}' }] },
+    ],
+  })
+  await fireTurn(env.ctx, legacy, 1)
+  assert.equal(skills()['legacy-skill'].use_count, 1, '旧顶层 skill tool-call 仍照常计数')
+
+  // 同一轮消息里的顶层 skill 与 PTC 子调用同名 → 合并去重只记 1
+  const both = makeMockAgent({
+    sessionId: 'sess-both-skill',
+    messages: [
+      { id: 'bt-u', role: 'user', content: [{ type: 'text', text: '用个技能' }] },
+      { id: 'bt-a', role: 'assistant', content: [{ type: 'tool-call', id: 'bt-c1', name: 'skill', arguments: '{"name":"shared-skill"}' }] },
+    ],
+  })
+  await env.ctx.emit('session/event', both.session, { type: 'tool/ptc-dispatch-start', data: { name: 'skill', arguments: { name: 'shared-skill' } } })
+  await fireTurn(env.ctx, both, 1)
+  assert.equal(skills()['shared-skill'].use_count, 1, '两种来源同轮合并去重')
 })

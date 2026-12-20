@@ -165,6 +165,15 @@ export function markArchived(evolutionDir, slug) {
   } catch { return false; }
 }
 
+/** 从一次 skill 类工具调用里取技能名（skill / skill_view 同口径）。 */
+function skillSlugOf(toolName, rawArgs) {
+  if (toolName !== 'skill' && toolName !== 'skill_view') return '';
+  let args = rawArgs;
+  if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = null; } }
+  const slug = args && (args.name || args.skill);
+  return slug ? String(slug).trim() : '';
+}
+
 /** 从会话消息里抠出本轮 skill 工具调用（name=skill，参数含技能名）。 */
 export function extractSkillCalls(messages) {
   const names = new Set();
@@ -174,13 +183,28 @@ export function extractSkillCalls(messages) {
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (!block || block.type !== 'tool-call') continue;
-      const toolName = String(block.name || '');
-      if (toolName !== 'skill' && toolName !== 'skill_view') continue;
-      let args = block.arguments;
-      if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = null; } }
-      const slug = args && (args.name || args.skill);
-      if (slug) names.add(String(slug).trim());
+      const slug = skillSlugOf(String(block.name || ''), block.arguments);
+      if (slug) names.add(slug);
     }
+  }
+  return Array.from(names);
+}
+
+/**
+ * 从 DSH 会话事件流里抠出 PTC 子调用触发的 skill 工具（run_code 程序内 tools.skill(...)）。
+ *
+ * 这类调用不会出现在 deriveMessages() 的 tool-call 块里：宿主在 log-only 的
+ * tool/ptc-dispatch-start 事件里记 name + arguments，deriveMessages() 故意忽略它。
+ * 只认 start 事件（每次调用恰好一条），不看 settle 的 tool/ptc-dispatch，避免双计。
+ */
+export function extractPtcSkillCalls(events) {
+  const names = new Set();
+  if (!Array.isArray(events)) return [];
+  for (const event of events) {
+    if (!event || event.type !== 'tool/ptc-dispatch-start') continue;
+    const data = event.data || {};
+    const slug = skillSlugOf(String(data.name || ''), data.arguments);
+    if (slug) names.add(slug);
   }
   return Array.from(names);
 }
