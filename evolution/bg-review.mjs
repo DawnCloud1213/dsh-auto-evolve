@@ -221,6 +221,7 @@ async function main() {
     let turns = [];
     let queueFile = null;
     let events = null;
+    let projectCwd = '';
 
     if (opts.queueFile) {
       queueFile = path.resolve(opts.queueFile);
@@ -239,6 +240,7 @@ async function main() {
       }
       sessionId = queue.sessionId != null ? String(queue.sessionId) : sessionId;
       turn = Number.isFinite(Number(queue.turn)) ? Number(queue.turn) : null;
+      projectCwd = typeof queue.cwd === 'string' ? queue.cwd.trim() : '';
       const qt = queueTranscript(queue);
       transcript = qt.text || '';
       transcriptSource = qt.source;
@@ -260,6 +262,7 @@ async function main() {
       }
       result.sessionId = sessionId;
       result.turn = turn;
+      result.cwd = projectCwd;
       result.transcriptSource = transcriptSource;
       result.transcriptChars = transcript.length;
     } else if (opts.sessionId) {
@@ -554,7 +557,7 @@ async function main() {
         file: path.relative(path.join(os.homedir(), '.dsh'), targetEntry.file).replace(/\\\\/g, '/'),
         backup: backupPath ? path.basename(backupPath) : null,
         oldSha: sha256(oldText), newSha: sha256(ap.text), edits: edits.length,
-        session: sessionId, turns: turns.length ? turns : (turn != null ? [turn] : []),
+        session: sessionId, cwd: projectCwd, turns: turns.length ? turns : (turn != null ? [turn] : []),
         reason: reason.slice(0, 200), evidence: evidence.slice(0, 300),
         model: res2.model || DEFAULT_MODEL, tokens: result.tokens, confidence: conf,
         reviewer: 'bg-review', transcriptSource, trigger: opts.trigger,

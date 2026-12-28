@@ -96,8 +96,9 @@ DSH 的 cordis 原生宿主插件（M3-a）。替代 M1 那套「解压多帧 zs
 | `draftsInjectLimit` | `5` | session-start 最多列出几条草稿 |
 | `patchNoticeEnabled` | `true` | 后台改写回执总开关 |
 | `patchNoticeSeenLimit` | `200` | 回执去重高水位最多记多少条（防状态文件无限增长） |
-| `patchNoticeOrphanMinutes` | `30` | 回执会话定向的新鲜期（分钟）：期内只投本会话，过期变孤儿谁先醒来谁领走 |
-| `patchNoticeBacklog` | `false` | 是否补报账本里的历史积压。默认 false = 首次静默初始化只记去重不注入（防刷屏） |
+| `patchNoticeFallbackMinutes` | `30` | 源会话独占宽限期（分钟）：期内只投源会话；期满后仅同一规范化 cwd 的会话可兜底。旧名 `patchNoticeOrphanMinutes` 仍兼容为别名 |
+| `patchNoticeExpireHours` | `24` | 回执绝对保质期（小时）：从账本 `ts` 起算，过期不再注入 |
+| `patchNoticeBacklog` | `false` | 是否补报 24h 内的账本积压。默认 false = 首次静默初始化只记去重不注入（防刷屏）；显式 true 也不会复活过期条目 |
 
 ## 后台改写回执（🔧 鲸鱼打磨）
 
@@ -112,27 +113,36 @@ bg-review 是**独立进程**，它改完技能库后会话侧本来毫无感知
 2026-11-27 实测：账本 94 次 patch，旧实现只投递出 5 条回执（覆盖率约 5%），
 换成账本源后能覆盖全部（新旧对照实验：旧 1/2、新 2/2）。
 
-### 只报 patch，不报 promote/create
+### 只报 bg-review 的 patch，不报 promote/create
 
-- `action === 'patch'` → 报（后台改写已有技能 = 打磨）。
+- `action === 'patch' && actor === 'bg-review'` → 报（后台改写已有技能 = 打磨）。
 - `promote`（转正）、`create`（新建）→ **不报**。这两类由主模型自己按 AGENTS.md
   打 `🐋 鲸鱼进化 +1`，后台再报一次会重复计数。
+- 主模型/手工/cron 等非 bg-review 来源的 patch → **不报**（与代码注释一致，避免误报）。
 
-### 会话定向 + 孤儿兜底
+### 认门与兜底（只回相关的会话）
 
-账本条目带 `session` 字段，注入时按「**优先本会话，过期兜底任何会话**」处理：
+对齐 Hermes：回执回给生它的会话，不投公共池。
 
-- 本会话、且在 `patchNoticeOrphanMinutes`（默认 30 分钟）内的回执 → 只投给本会话，
-  别的会话不会抢走；
-- 超过新鲜期、或 `session` 为空的条目 → 视为孤儿回执，谁先组装 prompt 谁领走，
-  避免「触发审查的会话早关了」导致回执永久丢失。
+- 账本 patch 条目带 `session`（源会话）和 `cwd`（项目身份，`bg-review` 从触发队列落账）。
+- **源会话优先**：同一 `session` 的回执，24h 保质期内无论是否过了宽限期都优先投给它。
+- **同项目兜底**：超过 `patchNoticeFallbackMinutes`（默认 30 分钟）仍未被源会话领走，
+  仅**同一规范化 cwd**（绝对路径、Windows 不分大小写、去掉尾分隔符）的其他会话可以领。
+  **永不跨项目**，也没有「谁醒来谁领」的公共孤儿池。
+- **绝对保质期**：从账本 `ts` 起超过 `patchNoticeExpireHours`（默认 24 小时）
+  直接跳过、永不注入——源会话超时也不能复活。
+- 无 `session` 的条目无法归属，直接作废；只有 `session` 没有 `cwd` 的旧条目只认源会话，
+  不参与同项目兜底（不回填旧账的 cwd）。
+- 旧配置名 `patchNoticeOrphanMinutes` 仍兼容，语义等同 `patchNoticeFallbackMinutes`；
+  旧名里的“孤儿”概念已废除。
 
 ### 静默初始化（防刷屏）
 
 从 `last-result.json` 切到账本源时，账本里可能积压几十上百条历史 patch
 （本机实测 89 条未报）。一次性全报会连续刷十几轮 🔧，比不报还烦人。
 所以首次运行（`patchNoticeBacklog: false` 且去重表为空）只把这些历史
-**记入去重表但不注入**，之后只报新发生的改写。想看历史才显式开 `patchNoticeBacklog: true`。
+**记入去重表但不注入**，之后只报新发生的改写。想看历史才显式开 `patchNoticeBacklog: true`；
+它只补报仍在 24h 保质期内的条目，过期条目不会复活。
 
 一次 assemble 最多合并注入 `5` 条，多条时只给**一个** 🔧 信号（并列成一句），
 这样不会和主人的「一次进化一行」计数口径打架。
