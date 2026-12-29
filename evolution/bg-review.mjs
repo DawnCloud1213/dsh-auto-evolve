@@ -28,6 +28,7 @@ import { buildStage1Prompt, buildCreatePrompt, buildPatchPrompt, buildReviewProm
 import { loadSkillIndex, renderIndexForPrompt, readSkillFull, applyEdits, validateSkillText, writeSkillSafely } from './lib/skills-index.mjs';
 import { maybeRunCurator } from './lib/curator.mjs';
 import { bumpPatch } from './lib/skill-usage.mjs';
+import { stage2MaxTokens, STAGE2_TIMEOUT_MS, STAGE2_TOTAL_MS } from './lib/stage2-budget.mjs';
 
 const EVOLUTION_DIR = process.env.DSH_EVOLUTION_DIR || path.join(os.homedir(), '.dsh', 'evolution');
 const REVIEW_DIR = path.join(EVOLUTION_DIR, 'review');
@@ -504,16 +505,12 @@ async function main() {
         prompt: mode === 'create' ? buildCreatePrompt({ transcript, decision: d1 }) : buildPatchPrompt({ skillText: oldText, decision: d1 }),
         apiKey, endpoint: target.endpoint, model: target.model,
         reasoningEffort: target.viaReasoning ? target.reasoningEffort : null, temperature: 0.2,
-        // stage2 要吐出整个 SKILL.md（patch = 改后的全文、create = 新文件），固定 4000 必然被
-        // finish_reason=length 截断。按目标文本长度动态给预算：
-        //   中文实测约 1 字符 ≈ 2 token（含 JSON 转义），再加 2000 token 给 content/edits/evidence 包装。
-        // 教训：先按 2 字符/token 估过一次，4KB 的技能文件给了 4076 token 仍被截断 —— 中文别把系数往小了估。
-        // 上限 16000 是模型单次输出的安全值（超了会直接报 invalid max_tokens）。
-        maxTokens: mode === 'create'
-          ? 12000
-          : Math.min(16000, Math.max(4000, Math.ceil((oldText ? oldText.length : 0) * 2 + 2000))),
-        timeoutMs: 120000,
-        retries: 2, backoffMs: [2000, 6000], totalMs: 240000,
+        // stage2 要吐出整个 SKILL.md / 一组 edits，预算不足就会被 finish_reason=length 截断。
+        // 2026-12-29 补审实测 qwen-token-plan-cn/deepseek-v4.1-flash 接受 max_tokens=32000；
+        // 旧上限 9530/12000/16000 都撞过 length，所以预算与超时收进 lib/stage2-budget.mjs 并加单测。
+        maxTokens: stage2MaxTokens(mode, oldText ? oldText.length : 0),
+        timeoutMs: STAGE2_TIMEOUT_MS,
+        retries: 2, backoffMs: [2000, 6000], totalMs: STAGE2_TOTAL_MS,
       });
     } catch (e) {
       return finalize({ decision: 'error', error: 'stage2-llm-failed: ' + String(e && e.message ? e.message : e), reason: 'stage2 model call failed', sessionId, turn, transcriptSource }, opts);
