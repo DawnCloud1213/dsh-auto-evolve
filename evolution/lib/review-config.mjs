@@ -14,7 +14,7 @@
 //     auto-evolve.reviewReasoningEffort
 //   profile 组合配置 profiles/<profile>/cordis.patch.yml：
 //     - id: agent-default-model 的 provider / model / reasoningEffort
-//     - id: llm-pi-ai 的 providers.<provider>.baseURL / api / apiKeyEnv
+//     - id: llm-pi-ai 的 providers.<provider>.baseURL / api / apiKeyEnv（baseURL 可省；Qwen Token Plan 方言用宿主目录 defaultBaseURL）
 //   兜底：DeepSeek 官方 deepseek-chat + DEEPSEEK_API_KEY
 //
 // 只读不写；任何解析失败都记录到 problems 里由调用方决定怎么报，绝不抛出。
@@ -24,6 +24,20 @@ import path from 'node:path'
 
 export const OFFICIAL_DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions'
 export const LEGACY_MODEL = 'deepseek-chat'
+
+/**
+ * 宿主 `@deepseek-ai/dsh-llm-pi-ai` 内置目录里走 OpenAI 兼容 chat/completions 的默认端点。
+ * 这类 provider 在 profile 里可以只写 apiKeyEnv 不写 baseURL（主会话会继承宿主目录的
+ * defaultBaseURL）。审查器若一律拿 OFFICIAL_DEEPSEEK_ENDPOINT 兜底，会把别家的 key
+ * 发到 api.deepseek.com 吃 401。这里只收确认同协议的 Qwen Token Plan 系列；不能用
+ * 这个表的其他协议（Anthropic / Google / Responses）不要往里加。
+ */
+export const BUILTIN_CHAT_COMPLETIONS_BASE_URLS = Object.freeze({
+  'qwen-token-plan': 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1',
+  'qwen-token-plan-cn': 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1',
+  'qwen-token-plan-individual': 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1',
+  'qwen-token-plan-individual-cn': 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1',
+})
 export const DEFAULT_REASONING_EFFORT = 'high'
 export const REVIEW_SETTINGS_NS = 'auto-evolve'
 export const MAIN_MODEL_SETTINGS_NS = 'agent-default-model'
@@ -313,11 +327,16 @@ export function resolveReviewTarget(options = {}) {
   }
 
   // ---- 4. 兜底：DeepSeek 官方 ----
+  // profile 没写 baseURL 时，内置 provider 要继承宿主目录的 defaultBaseURL（主会话就是这样）；
+  // 只有内置目录也不认识的 provider 才走不了。环境变量 DSH_REVIEW_BASE_URL 仍排在最前。
+  const builtinBaseURL = baseURL ? '' : (BUILTIN_CHAT_COMPLETIONS_BASE_URLS[provider] || '')
   let endpoint
   if (envEndpoint) {
     endpoint = envEndpoint
   } else if (baseURL) {
     endpoint = completionsEndpoint(baseURL)
+  } else if (builtinBaseURL) {
+    endpoint = completionsEndpoint(builtinBaseURL)
   } else if (provider && provider !== 'deepseek' && !providerKnown) {
     // provider 解析失败：不能假装能用主提供商，退回官方以保持可运行，但把问题记下来
     endpoint = OFFICIAL_DEEPSEEK_ENDPOINT

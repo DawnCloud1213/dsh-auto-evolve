@@ -189,6 +189,7 @@ bg-review 是**独立进程**，它改完技能库后会话侧本来毫无感知
 
 **默认跟随 DSH 的主提供商与主模型**（读 `agent-default-model` 配置，用户改过模型就读 `~/.dsh/settings.yaml` 的覆盖层），
 走该提供商自己的端点和密钥（`llm-pi-ai` 的 `baseURL` / `apiKeyEnv`），**不再另开 DeepSeek 官方 API**。
+若用的是宿主内置的 Qwen Token Plan 系列 provider 且 profile 省略了 `baseURL`，审查器会继承宿主目录的 `defaultBaseURL`（不再误用 DeepSeek 官方端点）。
 
 思考强度可调，默认 `high`：在 DSH 桌面端 **设置 → 插件 → 插件配置** 里的「审查思考强度」卡片选择；
 写入值落在 `~/.dsh/settings.yaml` 的 `auto-evolve.reviewReasoningEffort`，下次审查生效。

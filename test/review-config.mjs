@@ -52,11 +52,31 @@ const PROFILE_YAML = [
   '',
 ].join('\n')
 
+// 宿主内置 provider 只写 apiKeyEnv、不写 baseURL 的典型形态（qwen-token-plan-cn）。
+const QWEN_PROFILE_YAML = [
+  '- id: llm-pi-ai',
+  "  name: '@deepseek-ai/dsh-llm-pi-ai'",
+  '  config:',
+  '    providers:',
+  '      qwen-token-plan-cn:',
+  '        apiKeyEnv: QWEN_TOKEN_PLAN_CN_API_KEY',
+  '        models:',
+  '          - id: deepseek-v4.1-flash',
+  '- id: agent-default-model',
+  "  name: '@deepseek-ai/dsh-agent-default-model'",
+  '  config:',
+  '    provider: qwen-token-plan-cn',
+  '    model: deepseek-v4.1-flash',
+  '    reasoningEffort: high',
+  '',
+].join('\n')
+
 const CREDENTIALS_YAML = [
   'version: 1',
   'refs:',
   '  CMDCODE_GOAT_API_KEY: sk-test-goat',
   '  DEEPSEEK_API_KEY: sk-test-deepseek',
+  '  QWEN_TOKEN_PLAN_CN_API_KEY: sk-test-qwen',
   'records:',
   '  example:',
   '    kind: grant',
@@ -77,6 +97,21 @@ test('review-config: 默认跟随主提供商/主模型，思考强度 high', ()
   assert.equal(target.apiKey, 'sk-test-goat')
   assert.equal(target.reasoningEffort, 'high')
   assert.equal(target.viaReasoning, true, 'provider 声明了 reasoningEfforts，应发送 reasoning_effort')
+  assert.deepEqual(target.problems, [])
+})
+
+test('review-config: 内置 qwen-token-plan-cn 省略 baseURL 时用宿主目录默认端点', () => {
+  const { root, profileDir } = makeHome({ profile: QWEN_PROFILE_YAML, credentials: CREDENTIALS_YAML })
+  const target = resolveReviewTarget({
+    env: { DSH_HOME: root, DSH_PROFILE: 'desktop', DSH_PROFILE_DIR: profileDir },
+    dshHome: root,
+    profileDir,
+  })
+  assert.equal(target.provider, 'qwen-token-plan-cn')
+  assert.equal(target.model, 'deepseek-v4.1-flash')
+  assert.equal(target.endpoint, 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions')
+  assert.equal(target.apiKeyEnv, 'QWEN_TOKEN_PLAN_CN_API_KEY')
+  assert.equal(target.apiKey, 'sk-test-qwen')
   assert.deepEqual(target.problems, [])
 })
 
